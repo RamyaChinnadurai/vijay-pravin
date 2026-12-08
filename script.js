@@ -176,3 +176,36 @@ if (hero && finePointer && !reduce) {
     });
   }
 }
+
+// ---------- HeyUla chat demo ----------
+const chat = document.querySelector("[data-chat]");
+if (chat && !reduce) {
+  chat.classList.add("js");
+  const msgs = [...chat.querySelectorAll(".msg")];
+  const typing = chat.querySelector("[data-typing]");
+  let timer;
+  const play = () => {
+    msgs.forEach((m) => m.classList.remove("show"));
+    let t = 400;
+    msgs.forEach((m) => {
+      if (m === typing) return;
+      const fromUla = m.classList.contains("ula");
+      if (fromUla) {
+        setTimeout(() => { chat.append(typing); typing.classList.add("show"); }, t);
+        t += 900;
+      }
+      setTimeout(() => {
+        typing.classList.remove("show");
+        m.classList.add("show");
+      }, t);
+      t += fromUla ? 700 : 1100;
+    });
+    timer = setTimeout(play, t + 4500);
+  };
+  const chatIo = new IntersectionObserver((entries) => {
+    entries.forEach((e) => {
+      if (e.isIntersecting && !timer) play();
+    });
+  }, { threshold: 0.3 });
+  chatIo.observe(chat);
+}
