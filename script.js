@@ -156,9 +156,8 @@ if (hero && finePointer && !reduce) {
     });
   });
 
-  // 3D tilt on the boarding pass
-  const card = hero.querySelector(".tilt");
-  if (card) {
+  // 3D tilt on the boarding pass and the flagship ticket
+  document.querySelectorAll(".tilt").forEach((card) => {
     card.addEventListener("pointermove", (e) => {
       const r = card.getBoundingClientRect();
       const x = (e.clientX - r.left) / r.width;
@@ -174,38 +173,173 @@ if (hero && finePointer && !reduce) {
       card.style.setProperty("--rx", "0deg");
       card.style.setProperty("--ry", "0deg");
     });
-  }
+  });
 }
 
-// ---------- HeyUla chat demo ----------
-const chat = document.querySelector("[data-chat]");
-if (chat && !reduce) {
-  chat.classList.add("js");
-  const msgs = [...chat.querySelectorAll(".msg")];
-  const typing = chat.querySelector("[data-typing]");
-  let timer;
-  const play = () => {
-    msgs.forEach((m) => m.classList.remove("show"));
-    let t = 400;
-    msgs.forEach((m) => {
-      if (m === typing) return;
-      const fromUla = m.classList.contains("ula");
-      if (fromUla) {
-        setTimeout(() => { chat.append(typing); typing.classList.add("show"); }, t);
-        t += 900;
-      }
-      setTimeout(() => {
-        typing.classList.remove("show");
-        m.classList.add("show");
-      }, t);
-      t += fromUla ? 700 : 1100;
+// ---------- HeyUla: live Ula ----------
+const ulaSection = document.querySelector("[data-ula-section]");
+if (ulaSection) {
+  const stage = ulaSection.querySelector("[data-ula-stage]");
+  const turn = ulaSection.querySelector("[data-ula-turn]");
+  const video = ulaSection.querySelector("[data-ula-video]");
+  const bubbles = [...ulaSection.querySelectorAll("[data-bubble]")];
+  const TURN = 48;
+  const frames = [];
+  let live = false;
+  let current = null;
+
+  // Turn frames, every fourth first so a rough turn is ready early
+  const loadTurn = () => {
+    const order = [];
+    for (const step of [4, 2, 1]) for (let i = 0; i < TURN; i += step) if (!order.includes(i)) order.push(i);
+    order.forEach((i) => {
+      const img = new Image();
+      img.src = `/img/ula/turn/turn-${String(i).padStart(2, "0")}.webp`;
+      frames[i] = img;
     });
-    timer = setTimeout(play, t + 4500);
   };
-  const chatIo = new IntersectionObserver((entries) => {
-    entries.forEach((e) => {
-      if (e.isIntersecting && !timer) play();
+  const nearestFrame = (i) => {
+    for (let d = 0; d < TURN; d++) {
+      const f = frames[(i + d) % TURN] || frames[(i - d + TURN) % TURN];
+      if (f && f.complete && f.naturalWidth) return f.src;
+    }
+    return null;
+  };
+
+  // Safari plays the HEVC .mov with transparency; other browsers take the WebM
+  const play = (clip, loop = false) => {
+    if (reduce) return;
+    if (current === clip && !video.paused) return;
+    current = clip;
+    video.loop = loop;
+    video.innerHTML =
+      `<source src="/img/ula/${clip}-l.mov" type='video/quicktime; codecs="hvc1"'>` +
+      `<source src="/img/ula/${clip}-l.webm" type='video/webm; codecs="vp9"'>`;
+    video.load();
+    video.play().catch(() => {});
+  };
+  video.addEventListener("ended", () => { current = null; play("idle", true); });
+
+  // Scroll: Ula turns a full circle as the section rises into view, then goes live
+  const onScrollUla = () => {
+    const r = ulaSection.getBoundingClientRect();
+    const vh = window.innerHeight;
+    const progress = Math.min(1, Math.max(0, (vh - r.top) / (vh * 0.75)));
+    if (progress < 1) {
+      if (live) { live = false; stage.classList.remove("live"); video.pause(); current = null; stopStory(); }
+      const src = nearestFrame(Math.round(progress * (TURN - 1)));
+      if (src && turn.src !== src) turn.src = src;
+    } else if (!live && r.bottom > 0) {
+      live = true;
+      turn.src = "/img/ula/turn/rest.webp";
+      stage.classList.add("live");
+      startStory();
+    }
+  };
+
+  // Bubble story, synced to Ula's clips
+  let storyTimers = [];
+  const stopStory = () => { storyTimers.forEach(clearTimeout); storyTimers = []; bubbles.forEach((b) => b.classList.remove("on")); };
+  const startStory = () => {
+    stopStory();
+    const beats = [[0, 0], [2600, 1], [5200, 2], [8000, 3]];
+    beats.forEach(([t, i]) => storyTimers.push(setTimeout(() => {
+      bubbles.forEach((b, j) => b.classList.toggle("on", j === i || j === i - 1));
+      const clip = bubbles[i].dataset.bubble;
+      play(clip);
+      if (clip === "cheer" || clip === "tada") burst();
+    }, t)));
+    storyTimers.push(setTimeout(() => bubbles.forEach((b) => b.classList.remove("on")), 12500));
+    storyTimers.push(setTimeout(startStory, 15000));
+  };
+
+  // Hover reactions
+  ulaSection.querySelectorAll("[data-ula-clip]").forEach((el) => {
+    el.addEventListener("pointerenter", () => {
+      if (!live) return;
+      el.classList.add("lit");
+      play(el.dataset.ulaClip);
+      if (el.dataset.ulaClip === "cheer") burst();
     });
-  }, { threshold: 0.3 });
-  chatIo.observe(chat);
+    el.addEventListener("pointerleave", () => el.classList.remove("lit"));
+  });
+
+  // Sparkles and confetti
+  const canvas = ulaSection.querySelector(".ula-sparks");
+  const ctx = canvas.getContext("2d");
+  let W = 0, H = 0, dpr = 1;
+  const sparks = [];
+  const confetti = [];
+  const resize = () => {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = canvas.clientWidth; H = canvas.clientHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  const stageCenter = () => {
+    const s = stage.getBoundingClientRect(), c = canvas.getBoundingClientRect();
+    return { x: s.left - c.left + s.width / 2, y: s.top - c.top + s.height * 0.45 };
+  };
+  for (let i = 0; i < 46; i++) sparks.push({ x: Math.random(), y: Math.random(), r: Math.random() * 2.2 + .6, s: Math.random() * .25 + .08, p: Math.random() * Math.PI * 2 });
+  const COLORS = ["#39d0ff", "#ff8fb1", "#ffd36e", "#2b8ef0", "#ffffff", "#25d366"];
+  function burst() {
+    if (reduce) return;
+    const { x, y } = stageCenter();
+    for (let i = 0; i < 70; i++) {
+      const a = Math.random() * Math.PI * 2, v = Math.random() * 7 + 3;
+      confetti.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 4, life: 1, c: COLORS[i % COLORS.length], w: Math.random() * 6 + 4, rot: Math.random() * 6, vr: Math.random() * .3 - .15 });
+    }
+  }
+  const star = (x, y, r) => {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const rad = i % 2 ? r * .35 : r * 1.6;
+      const a = (i * Math.PI) / 4;
+      ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
+    }
+    ctx.closePath(); ctx.fill();
+  };
+  let visible = false;
+  const tick = (t) => {
+    if (visible) {
+      ctx.clearRect(0, 0, W, H);
+      sparks.forEach((p) => {
+        p.y -= p.s / H * 1.5; if (p.y < -0.02) { p.y = 1.02; p.x = Math.random(); }
+        const tw = (Math.sin(t / 600 + p.p) + 1) / 2;
+        ctx.fillStyle = `rgba(255,255,255,${.25 + tw * .7})`;
+        star(p.x * W, p.y * H, p.r * (.6 + tw * .6));
+      });
+      for (let i = confetti.length - 1; i >= 0; i--) {
+        const c = confetti[i];
+        c.vy += .22; c.vx *= .985; c.x += c.vx; c.y += c.vy; c.rot += c.vr; c.life -= .011;
+        if (c.life <= 0) { confetti.splice(i, 1); continue; }
+        ctx.save(); ctx.globalAlpha = Math.min(1, c.life * 1.6); ctx.translate(c.x, c.y); ctx.rotate(c.rot);
+        ctx.fillStyle = c.c; ctx.fillRect(-c.w / 2, -c.w / 4, c.w, c.w / 2); ctx.restore();
+      }
+    }
+    requestAnimationFrame(tick);
+  };
+  if (!reduce) requestAnimationFrame(tick);
+  new IntersectionObserver((es) => es.forEach((e) => {
+    visible = e.isIntersecting;
+    if (visible && !frames.length) loadTurn();
+  }), { rootMargin: "300px 0px" }).observe(ulaSection);
+  resize();
+  window.addEventListener("resize", resize);
+
+  // Parallax clouds follow the pointer
+  if (finePointer && !reduce) {
+    const clouds = [...ulaSection.querySelectorAll(".pcloud")];
+    ulaSection.addEventListener("pointermove", (e) => {
+      const r = ulaSection.getBoundingClientRect();
+      const nx = (e.clientX - r.left) / r.width - 0.5, ny = (e.clientY - r.top) / r.height - 0.5;
+      clouds.forEach((c) => { const d = +c.dataset.depth; c.style.setProperty("--px", nx * d); c.style.setProperty("--py", ny * d); });
+    });
+  }
+
+  if (reduce) { stage.classList.remove("live"); }
+  else {
+    window.addEventListener("scroll", onScrollUla, { passive: true });
+    onScrollUla();
+  }
 }
